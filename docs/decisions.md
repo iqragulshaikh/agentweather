@@ -453,3 +453,29 @@ baseline (value 24 h ago) on all metrics.
   19.3-30.2 C (naive); humidity opposite to temperature; wind direction rotates
   N -> SW -> NW (sea breeze); AQI flat at 103-117; rain probability 0-2%.
   Caveat: wind direction is unreliable when speed < 1 m/s (11:00: 0.94 m/s).
+  ## Day 13a: Scoreboard (all families on one validation window)
+- Purpose: the comparison the daily training job repeats: train every family, score it
+  against the naive baseline, report scores for each metric.
+- Split: time-based; last 28 days = validation (2026-10-23 -> 2026-11-20, 672 h), 24 h
+  gap, train on the 8,081 rows before it.
+- Families: classical ML (Ridge, Random Forest), statistical (SARIMAX with daily Fourier
+  terms and AR(2) errors, refit weekly on the last 60 days), deep learning (one joint LSTM
+  for 7 components, 3 seeds, early stopping), naive baseline ("same hour 24 h ago").
+- Settings are fixed (best of each family from the offline study, not tuned on the
+  window), so the daily champion cannot flip-flop on luck. Wind direction goes through the
+  sin/cos components; UV is scored on daytime hours.
+- Results (RMSE; naive / classical ML / statistical / deep learning):
+  AQI 17.34 / 13.95 / 16.37 / 15.00; humidity 15.90 / 14.84 / 15.41 / 14.89;
+  temperature 1.265 / 1.222 / 1.305 / 1.229; wind speed 0.864 / 0.767 / 0.799 / 0.847;
+  UV daytime 0.054 / 0.154 / 0.364 / 0.056; wind direction 41.6 / 39.6 / 43.8 / 41.1 deg.
+- Findings: Ridge wins AQI (-19.6%) and wind direction (-4.9%); RF wins wind speed
+  (-11.3%); humidity is a three-way tie (-6.3% to -6.7%); temperature gains only
+  0.03-0.04 C (2.2-3.4%); UV: naive wins (0.054) because the month was clear and models
+  add noise; SARIMAX never wins (UV: -572% because a smooth curve cannot produce zero at
+  night); the LSTM is noisy (1 seed vs 3 seeds differ), Ridge/RF/SARIMAX are reproducible.
+- ISSUE: with the rule "gain >= 2% and better in both halves", temperature would be a
+  model although 2% is 0.025 C and the 5-fold study said "tie"; humidity's winner is a
+  coin flip between three models.
+  FIX (next step): hysteresis (leave naive only with >= 4%, stay with >= 2%) and a
+  tie-break (within 1% the simplest family wins).
+- Limitation: one calm autumn window; results here do not replace the 5-fold study.
