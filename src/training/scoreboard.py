@@ -52,7 +52,7 @@ def rms(x):
     return float(np.sqrt(np.mean(x ** 2))) if len(x) else float("nan")
 
 
-def main():
+def compute_scoreboard():
     labeled, X, feats = load()
     n = len(labeled)
     now = {c: labeled[c].to_numpy(float) for c in ALL_COMPS}
@@ -151,8 +151,7 @@ def main():
                 lvl = pred_sarimax(comps)
             else:
                 lvl = np.column_stack([lstm_levels[c] for c in comps])
-            tag = f"_a{params['alpha']}" if "alpha" in params else ""
-            add(metric, f"{family}{tag}|lam={lam}", family, N + lam * (lvl - N))
+            add(metric, candidate_name(family, params, lam), family, N + lam * (lvl - N))
         print(f"{metric} done ({(time.time() - t0) / 60:.1f} min)")
 
     sb = pd.DataFrame(rows)
@@ -160,6 +159,16 @@ def main():
     sb["gain_pct"] = (1 - sb["rmse"] / sb["metric"].map(nv["rmse"])) * 100
     sb["halves_better"] = ((sb["rmse_h1"] < sb["metric"].map(nv["rmse_h1"])).astype(int)
                            + (sb["rmse_h2"] < sb["metric"].map(nv["rmse_h2"])).astype(int))
+    return sb
+
+
+def candidate_name(family, params, lam):
+    tag = f"_a{params['alpha']}" if "alpha" in params else ""
+    return f"{family}{tag}|lam={lam}"
+
+
+def report(sb):
+    nv = sb[sb.candidate == "naive"].set_index("metric")
     Path("docs/results").mkdir(parents=True, exist_ok=True)
     sb.to_csv("docs/results/day13_scoreboard.csv", index=False)
 
@@ -184,6 +193,9 @@ def main():
     print(win[["candidate", "group", "rmse", "gain_pct", "halves_better", "decision"]].round(3).to_string())
 
 
+def main():
+    report(compute_scoreboard())
+
+
 if __name__ == "__main__":
     main()
-    

@@ -1,0 +1,8 @@
+metric,old,new,action,registered,challenger,gap,reason
+aqi,ridge_a1000|lam=0.75,ridge_a1000|lam=0.75,keep,no change,ridge_a1000|lam=0.75,,champion still beats naive; no challenger is clearly better
+humidity,ridge_a1000|lam=0.5,ridge_a1000|lam=0.5,keep,no change,ridge_a1000|lam=0.5,,champion still beats naive; no challenger is clearly better
+temp_c,naive,naive,keep,no change,,,no servable candidate gains >= 4% over naive in both halves
+wind_speed_ms,rf|lam=0.5,rf|lam=0.5,keep,no change,rf|lam=0.5,,champion still beats naive; no challenger is clearly better
+uv_index,naive,naive,keep,no change,,,no servable candidate gains >= 4% over naive in both halves
+wind_dir_deg,ridge_a100|lam=0.75,ridge_a100|lam=0.75,keep,no change,ridge_a100|lam=0.75,,champion still beats naive; no challenger is clearly better
+rain_prob,logreg_C0.1,logreg_C0.1,keep,no change,,,"only 8 rainy hours in the window, rain cannot be validated now; champion kept"

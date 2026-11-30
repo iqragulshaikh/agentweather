@@ -479,3 +479,37 @@ baseline (value 24 h ago) on all metrics.
   FIX (next step): hysteresis (leave naive only with >= 4%, stay with >= 2%) and a
   tie-break (within 1% the simplest family wins).
 - Limitation: one calm autumn window; results here do not replace the 5-fold study.
+## Day 13b: Daily training pipeline and model registry
+- train_pipeline.py: per metric it scores every family on the last 28 days (scoreboard),
+  decides with champion.decide(), refits the champion on ALL rows and registers a new
+  version only when the champion changes, its weights are >= 7 days old, or --force-refresh
+  (used by the Drift Agent). Rain/precipitation included.
+- Registry: Hopsworks Model Registry (models aw_<metric>; the latest version is the
+  champion; artifact = bundle.joblib + champion.json with config and validation scores);
+  a local-folder backend is used for testing. Rank by a "registered_at" metric
+  (get_best_model); --init is required on the first run so a failed read cannot
+  silently create duplicates.
+- Decision rules (hysteresis): leave naive only with a gain >= 4% and wins in both 14-day
+  halves; stay champion with >= 2%; replace a model champion only by a candidate >= 2%
+  better on the same window; among near-equal candidates (within 1%) the simplest family
+  wins (Ridge before RF).
+- Only Ridge and RF can be deployed (SARIMAX and LSTM are scored every day but would
+  need PyTorch/statsmodels in the hourly job); a "deployment gap" line is printed if one
+  of them is clearly better.
+- Rain: if the window has < 10 rainy hours it cannot be validated: the champion is kept
+  (first run: logistic regression from the Day 11 study); needs a Brier skill >= 10% over
+  climatology to leave the baseline. Precipitation (mm) = P(rain) x mean intensity, refit
+  with the rain model, flagged indicative.
+- Tests: decision branches on the real Day 13a numbers; pipeline run 1/2/3 on dummy data
+  (initial, no change, force-refresh); fake-registry test of the Hopsworks wrapper.
+- First run summary (paste): ...
+- Second run (expect no change): ...
+- Hopsworks registry screenshot: ...
+- Problems: (fill in)- First run summary: AQI Ridge alpha 1000 lambda 0.75; humidity Ridge alpha 1000 lambda 0.5;
+  temperature naive; wind speed RF lambda 0.5; UV naive; wind direction Ridge alpha 100
+  lambda 0.75; rain logistic regression C=0.1 (seeded from the Day 11 study: only 8 rainy
+  hours in the window, cannot be validated); precipitation derived. Local and Hopsworks runs
+  gave identical decisions. No deployment gap.
+- Hopsworks Model Registry: 8 models created (aw_aqi ... aw_precip_mm), version 1 each;
+  largest artifact 4.4 MB (RF wind speed). Screenshot: (add)
+- Second run (expect no change): (fill in)

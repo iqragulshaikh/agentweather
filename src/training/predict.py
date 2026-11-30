@@ -34,6 +34,8 @@ def predict_metric(b, df):
         return np.degrees(np.arctan2(ns, nc)) % 360
 
     if kind == "rain_prob":
+        if b["model"] is None:                        # climatology fallback
+            return np.full(len(df), b["base_rate"])
         return b["model"].predict_proba(X)[:, 1]
 
     raise ValueError(f"unknown bundle kind: {kind}")
