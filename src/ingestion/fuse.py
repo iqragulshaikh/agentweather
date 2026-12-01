@@ -9,14 +9,13 @@ from src.ingestion.sources import (
 
 def fuse(past_days=2):
     """One row per UTC hour, past hours only."""
-    primary = [f for f in (fetch_openmeteo_weather(past_days),
-                           fetch_openmeteo_air(past_days)) if f is not None]
-    if not primary:
-        raise RuntimeError("Both primary sources failed")
-
-    df = primary[0]
-    for other in primary[1:]:
-        df = df.merge(other, on="timestamp", how="outer")
+    weather = fetch_openmeteo_weather(past_days)
+    air = fetch_openmeteo_air(past_days)
+    if weather is None or air is None:
+        raise RuntimeError(f"primary source down (weather ok: {weather is not None}, "
+                           f"air ok: {air is not None}); no partial write. "
+                           "The next hourly run backfills the gap (14-day window).")
+    df = weather.merge(air, on="timestamp", how="outer")
 
     live = fetch_openweather_live()
     if live is not None:

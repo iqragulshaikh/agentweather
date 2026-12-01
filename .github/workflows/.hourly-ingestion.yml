@@ -1,0 +1,37 @@
+name: hourly-ingestion
+
+on:
+  schedule:
+    - cron: "7 * * * *"        # minute 7 of every hour, UTC
+  workflow_dispatch: {}         # lets you start it by hand from the Actions tab
+
+concurrency:
+  group: hourly-ingestion
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+jobs:
+  ingest:
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+          cache-dependency-path: requirements-ingest.txt
+
+      - name: Install dependencies
+        run: pip install -r requirements-ingest.txt
+
+      - name: Fetch, impute, build features, write to Hopsworks
+        env:
+          PYTHONUNBUFFERED: "1"
+          OPENWEATHER_API_KEY: ${{ secrets.OPENWEATHER_API_KEY }}
+          HOPSWORKS_API_KEY: ${{ secrets.HOPSWORKS_API_KEY }}
+          HOPSWORKS_PROJECT: ${{ secrets.HOPSWORKS_PROJECT }}
+        run: python -m src.features.run_pipeline 14

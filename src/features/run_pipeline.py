@@ -22,14 +22,14 @@ def main(past_days=14):
     print("raw:", om.shape, "| features:", feats.shape, "| targets:", targets.shape)
 
     fs = get_fs()
-    write_group(fs, "weather_raw", om, "Open-Meteo hourly observations, UTC")
+    write_group(fs, "weather_raw", om, "Open-Meteo hourly observations, UTC", wait=False)
     write_group(fs, "weather_features", feats, "Imputed + engineered features, UTC")
-    write_group(fs, "weather_targets", targets, "24h-ahead targets (value at t+24h), UTC")
+    write_group(fs, "weather_targets", targets, "24h-ahead targets (value at t+24h), UTC", wait=False)
 
     if ow_cols:
         ow = raw[["timestamp"] + ow_cols].dropna(subset=ow_cols, how="all")
         if len(ow):
-            write_group(fs, "openweather_live", ow, "OpenWeather live reading per run")
+            write_group(fs, "openweather_live", ow, "OpenWeather live reading per run", wait=False)
     print("done")
 
 
