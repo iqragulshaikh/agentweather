@@ -513,3 +513,33 @@ baseline (value 24 h ago) on all metrics.
 - Hopsworks Model Registry: 8 models created (aw_aqi ... aw_precip_mm), version 1 each;
   largest artifact 4.4 MB (RF wind speed). Screenshot: (add)
 - Second run (expect no change): (fill in)
+
+## Day 14: Hourly ingestion (local part)
+- Catch-up: run_pipeline 14 filled Nov 21 -> Dec 1. check_freshness: weather_raw 9,053 rows
+  and weather_features 9,029 rows, newest Dec 1 04:00 UTC (age 0.6 h); weather_targets
+  9,005 rows, newest Nov 30 04:00 UTC (24 h older, as expected); openweather_live 4 rows.
+  9,053 = every hour from Nov 19 2025 00:00 to Dec 1 2026 04:00 UTC: no gaps, no duplicates.
+- Run time: about 3.5 min locally (only weather_features is awaited; raw, targets and
+  OpenWeather materialization jobs finish in the background within about 2 min).
+- ISSUE: run_pipeline failed with TypeError: write_group() got an unexpected keyword
+  argument 'wait' (the edit to store.py was not applied, only the one to run_pipeline.py).
+  Nothing was written (the error came before the upload).
+  FIX: replaced the whole store.py file instead of patching it.
+- ISSUE: check_freshness failed with "Flight returned timeout error: Deadline Exceeded"
+  (Hopsworks query service, default deadline about 30 s; a large read takes 35-40 s).
+  FIX: read_group() helper in hops.py: documented read option arrow_flight_config
+  timeout 900 s, plus 3 attempts with waiting. Not seen again afterwards.
+- Idempotent hourly job: each run upserts the last 14 days, so a failed or skipped run
+  is repaired by the next one. If weather or air is down after 3 retries (backoff
+  2/4/8 s), the run fails with a clear error and writes nothing.
+
+  - Workflow: first manual run (#1) green, 3m 18s (job 3m 12s). Annotation: Node.js 20
+  deprecation for checkout@v4 / setup-python@v5 (forced to Node 24, harmless); bumped
+  to checkout@v6 / setup-python@v6.
+- Cost: about 3.3 min x 24 runs/day = about 80 min/day (about 2,400 min/month); the
+  repo is public (free private-repo quota is 2,000 min/month, to verify).
+- Freshness after the manual run (check_freshness): (fill in)
+- Scheduled runs observed after 2-3 h: (fill in how many and the status)
+
+#date: 12/6/26
+EXAM BREAK (MIDS)
