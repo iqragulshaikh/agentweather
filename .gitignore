@@ -7,3 +7,4 @@ data/
 .DS_Storegit status
 models/
 registry_local/
+agent_store_local/

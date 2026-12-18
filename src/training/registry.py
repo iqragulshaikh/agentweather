@@ -1,10 +1,3 @@
-"""Model registry: Hopsworks in production, a local folder for testing.
-
-Convention: the LATEST registered version of 'aw_<metric>' is the champion. A new
-version is registered only when the champion changes (or its weights are refreshed).
-Every artifact folder holds bundle.joblib (the model) and champion.json (its config
-and validation scores).
-"""
 import shutil
 from pathlib import Path
 
@@ -40,16 +33,13 @@ class LocalRegistry:
 
 
 class HopsworksRegistry:
-    """Uses only calls that are documented: mr.python.create_model(...), model.save(dir),
-    mr.get_best_model(name, metric, 'max'), model.download()."""
-
     def __init__(self):
         from src.features.hops import get_project
         self.mr = get_project().get_model_registry()
 
     def latest(self, name, allow_missing=False):
         try:
-            model = self.mr.get_best_model(name, "registered_at", "max")   # newest registration
+            model = self.mr.get_best_model(name, "registered_at", "max")
             return Path(model.download())
         except Exception as e:
             if allow_missing:
@@ -68,9 +58,19 @@ def open_registry(kind):
 
 
 def load_bundles(reg):
-    """All champion bundles, keyed by metric (what predict.forecast_frame expects)."""
     import joblib
-    out = {}
+    return {m: joblib.load(reg.latest(PREFIX + m) / "bundle.joblib") for m in METRICS}
+
+
+def load_champions(reg):
+    """(bundles, infos): every champion bundle and its champion.json, keyed by metric.
+    One download per model (the agents need both)."""
+    import json
+
+    import joblib
+    bundles, infos = {}, {}
     for m in METRICS:
-        out[m] = joblib.load(reg.latest(PREFIX + m) / "bundle.joblib")
-    return out
+        d = reg.latest(PREFIX + m)
+        bundles[m] = joblib.load(d / "bundle.joblib")
+        infos[m] = json.loads((d / "champion.json").read_text())
+    return bundles, infos
