@@ -543,3 +543,56 @@ baseline (value 24 h ago) on all metrics.
 
 #date: 12/6/26
 EXAM BREAK (MIDS)
+
+## Day 15: Agent layer, first real runs and fixes
+- Real runs: Groq works with openai/gpt-oss-120b (primary) and openai/gpt-oss-20b (backup);
+  first Hopsworks run created forecast_ledger (192 rows), alert_log, weather_reports,
+  agent_call_log, agent_state; 2 LLM calls, 0 failed; same-day second run: no alert, no
+  report, 0 LLM calls (state reuse).
+- ISSUE 1: the forecast window contained hours already in the past (input data was 16 h old
+  because the Feature Store had not been refreshed). FIX: alerts and reports use future
+  hours only; the report states the data age when > 6 h. Root cause (GitHub fires about
+  2 runs/day) addressed by running forecast and ingestion in one workflow run.
+- ISSUE 2: the LLM report stated the rain chance as "0.01 %" (the fraction 0.01 read as a
+  percent; true value 1%). All other figures matched the forecast table.
+  FIX: unit-bearing fact names (rain_chance_percent) and a numeric guard that rejects texts
+  whose decimals or percentages are not in the facts; rejected outputs are logged as
+  invalid_output and fall through to the next model or the template.
+- ISSUE 3: the LLM advised "well-ventilated" indoor spaces during poor air quality.
+  FIX: prompt forbids ventilation advice for air-quality hazards.
+- Tests: 23 pytest tests (rules, retries, validation, numeric guard, fallback, state reuse,
+  future-only alerts, schemas).
+
+  ## Day 16: Drift Agent and workflows
+
+- Data drift: last 7 days of 8 features vs the whole earlier history; per-feature alarm
+  level = 99th percentile of the PSI of ordinary 7-day windows against the rest (floor 0.25).
+- Model drift: last-7-day error of issued forecasts (Forecast Ledger vs observed) divided
+  by the champion's validation error; flagged at >= 1.5; needs >= 48 matured forecasts.
+- Action: >= 3 drifted features or any drifted model -> GitHub issue + workflow_dispatch of
+  daily-training (force_refresh); each limited to once per 24 h. Every check goes to drift_log.
+- ISSUE (found in the first real run): with --simulate-drift, pressure and cloud cover were
+  flagged although never shifted. Simulation on stable autocorrelated data: the first rule
+  (PSI >= 0.25 and KS p < 0.01) raised false alarms in 8% / 66% / 96% of windows (lag-24
+  autocorrelation 0 / 0.29 / 0.79), because PSI and KS assume independent samples.
+  FIX: history-calibrated alarm levels: false alarms 0.8% / 2.5% / 0%; detection of a +1 sd
+  shift 99% / 32% / 11% (+2 sd: 100% / 88% / 47%). Trade-off: lower sensitivity for
+  persistent variables. Regression test added.
+- ISSUE: the local run did not use Groq (GROQ_API_KEY not loaded from .env in local mode).
+  FIX: llm.py loads .env.
+- Verification (Dec 21): 37 tests pass. With --simulate-drift only the 4 shifted features are
+  flagged (aqi 8.26 vs alarm level 7.32, pm2_5 6.05 vs 4.03, pm10 4.71 vs 2.56, humidity
+  4.71 vs 4.35); pressure (4.56 vs 7.44) and cloud (0.89 vs 4.50) are not flagged.
+  The detector is conservative: even the artificial AQI +60 shift cleared its alarm level
+  only narrowly, so smaller shifts are not flagged (the price of ~1% false alarms).
+- Source comparison (tools/compare_sources.py, 264 common hours Dec 9-19): training source
+  (Historical Forecast API) and live source (forecast API) are identical for all 8 variables
+  (mean difference 0.0, RMSE 0.0, correlation 1.0): no train/serve skew in the last 10 days.
+  The earlier pressure/cloud flags were autocorrelation false alarms, not a source difference.
+- A local run with a 77 h old file produced no alert and no report (all forecast hours were in
+  the past) and made 0 LLM calls: the future-hours logic works as designed.
+- Workflows: hourly-ingestion (ingest -> agents -> freshness guard 36 h) and daily-training
+  (01:30 UTC, PyTorch CPU, force_refresh input).
+- GitHub runs: hourly (normal) ...; simulated drift: issue opened ... training run started ...;
+  daily-training ... (fill in)
+- Tests: 37 pytest tests.
