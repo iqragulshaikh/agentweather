@@ -11,6 +11,9 @@ import time
 import uuid
 
 import requests
+from dotenv import load_dotenv
+
+load_dotenv()                      # local runs: read GROQ_API_KEY from .env
 
 URL = "https://api.groq.com/openai/v1/chat/completions"
 DEFAULT_MODELS = "openai/gpt-oss-120b,openai/gpt-oss-20b"     # check yours: list_groq_models.py
@@ -59,9 +62,10 @@ class LLM:
         """parse(text) -> object or None (None = output rejected). Returns the parsed object,
         or None when every model failed (the caller then uses its template)."""
         messages = [{"role": "system", "content": system}, {"role": "user", "content": user}]
-        if not self.enabled or not self.key:
-            self._log(agent, "-", messages, "", 0.0, "disabled" if not self.enabled else "no_api_key",
-                      "LLM not used; template fallback")
+        if not self.enabled:                                 # --no-llm: a choice, not a failure
+            return None
+        if not self.key:
+            self._log(agent, "-", messages, "", 0.0, "no_api_key", "GROQ_API_KEY is not set; template fallback")
             return None
         for model in self.models:
             for attempt in (1, 2):

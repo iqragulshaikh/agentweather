@@ -16,6 +16,8 @@ class AgentState(TypedDict, total=False):
     forecast: list
     data_age_h: float
     champions: dict
+    val_scores: dict
+    drift_checks: list
     warnings: list
     alerts: list
     new_alerts: list
@@ -44,6 +46,14 @@ def build_graph(deps: Deps):
 def run_once(deps: Deps):
     """Load the shared state, run the graph, save the new state and the LLM call log."""
     import pandas as pd
+    cache, read_features = {}, deps.get_features
+
+    def cached_features():                          # the full feature table is read once per run
+        if "df" not in cache:
+            cache["df"] = read_features()
+        return cache["df"].copy()
+
+    deps.get_features = cached_features
     now = deps.now()
     prev = deps.store.load_state()
     try:

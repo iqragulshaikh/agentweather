@@ -2,11 +2,11 @@ from pathlib import Path
 
 import pandas as pd
 
-from src.features.hops import get_fs
+from src.features.hops import get_fs, read_group
 
 fs = get_fs()
-feats = fs.get_feature_group("weather_features", version=2).read()
-targets = fs.get_feature_group("weather_targets", version=2).read()
+feats = read_group(fs, "weather_features")
+targets = read_group(fs, "weather_targets")
 
 # left join keeps the newest 24 rows (no target yet)
 df = feats.merge(targets, on="ts", how="left").sort_values("ts").reset_index(drop=True)

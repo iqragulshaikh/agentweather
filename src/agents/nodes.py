@@ -5,6 +5,7 @@ from typing import Callable
 
 import pandas as pd
 
+from src.agents.drift import TRIGGER_DATA_FEATURES, data_drift, model_drift
 from src.agents.guard import numbers_ok
 from src.agents.llm import extract_json
 from src.agents.rules import TZ, evaluate
@@ -21,6 +22,9 @@ class Deps:
     get_features: Callable      # () -> DataFrame (ts + feature columns)
     get_champions: Callable     # () -> (bundles, infos)
     now: Callable = lambda: pd.Timestamp.now(tz="UTC")
+    notify: Callable = None             # (title, body) -> status string
+    trigger_training: Callable = None   # () -> status string
+    simulate_drift: bool = False
 
 
 def _local_date(ts):
@@ -56,8 +60,9 @@ def make_nodes(d: Deps):
         rec = fc.copy()
         rec["ts_target"] = rec["ts_target"].dt.strftime("%Y-%m-%dT%H:%M:%S%z")
         rec["ts_origin"] = rec["ts_origin"].dt.strftime("%Y-%m-%dT%H:%M:%S%z")
+        val_scores = {m: infos[m].get("val_score") for m in METRICS}
         return dict(forecast=rec.to_dict("records"), data_age_h=round(age_h, 2),
-                    champions=champs, warnings=warns)
+                    champions=champs, val_scores=val_scores, warnings=warns)
 
     # ------------------------------------------------------------------ Alert Agent
     def _alert_texts(new):
@@ -153,6 +158,52 @@ def make_nodes(d: Deps):
 
     # ------------------------------------------------------------------ Drift Agent
     def drift(state):
-        return dict(drift=state.get("prev", {}).get("drift", {}))     # implemented in the next step
+        now = d.now()
+        prev = state.get("prev", {}).get("drift", {})
+        feats = d.get_features().sort_values("ts").reset_index(drop=True)
+        drows, reference = data_drift(feats, simulate=d.simulate_drift)
+        mrows = model_drift(d.store.read("forecast_ledger"), feats, state.get("val_scores", {}), now)
+        n_data = sum(r["flagged"] for r in drows)
+        n_model = sum(r["flagged"] for r in mrows)
+        trigger = n_data >= TRIGGER_DATA_FEATURES or n_model >= 1
+
+        def recent(key, hours=24):
+            return bool(prev.get(key)) and (now - pd.Timestamp(prev[key])) < pd.Timedelta(hours=hours)
+
+        issue = train = "none"
+        issue_ts, train_ts = prev.get("last_issue_ts"), prev.get("last_training_ts")
+        if trigger:
+            flagged = [f"data: {r['metric']} (PSI {r['score']:.2f})" for r in drows if r["flagged"]] + \
+                      [f"model: {r['metric']} (error x{r['score']:.2f} of validation)" for r in mrows if r["flagged"]]
+            if recent("last_issue_ts"):
+                issue = "rate-limited (sent in the last 24 h)"
+            else:
+                issue = (d.notify or (lambda *a: "skipped (not configured)"))(
+                    f"Drift detected {now:%Y-%m-%d %H:%M} UTC",
+                    "The Drift Agent flagged:\n\n- " + "\n- ".join(flagged) +
+                    f"\n\nReference for data drift: {reference}. An extra training run is requested.")
+                issue_ts = str(now) if issue == "sent" else issue_ts
+            if recent("last_training_ts"):
+                train = "rate-limited (sent in the last 24 h)"
+            else:
+                train = (d.trigger_training or (lambda: "skipped (not configured)"))()
+                train_ts = str(now) if train == "sent" else train_ts
+        action = f"alert_team: {issue}; trigger_training: {train}"
+
+        log = []
+        for kind, rows, default_thr in (("data", drows, float("nan")), ("model", mrows, 1.5)):
+            for r in rows:
+                insufficient = r.get("insufficient", False)
+                log.append(dict(drift_id=f"{now:%Y%m%dT%H%M%S}|{kind}|{r['metric']}", ts=now, metric=r["metric"],
+                                drift_type=kind, score=r["score"], threshold=r.get("threshold") or default_thr,
+                                action="insufficient_data" if insufficient else (action if r["flagged"] else "none")))
+        d.store.write("drift_log", pd.DataFrame(log))
+        checks = [dict(type=k, metric=r["metric"], score=None if pd.isna(r["score"]) else round(float(r["score"]), 3),
+                       threshold=round(float(r["threshold"]), 3) if r.get("threshold") else (1.5 if k == "model" else None),
+                       flagged=bool(r["flagged"])) for k, rows in (("data", drows), ("model", mrows)) for r in rows]
+        return dict(drift=dict(checked_at=str(now), data_flagged=int(n_data), model_flagged=int(n_model),
+                               reference=reference, triggered=bool(trigger), alert_team=issue,
+                               trigger_training=train, last_issue_ts=issue_ts, last_training_ts=train_ts),
+                    drift_checks=checks)
 
     return forecast, alert, report, drift
