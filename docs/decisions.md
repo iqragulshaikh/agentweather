@@ -596,3 +596,17 @@ EXAM BREAK (MIDS)
 - GitHub runs: hourly (normal) ...; simulated drift: issue opened ... training run started ...;
   daily-training ... (fill in)
 - Tests: 37 pytest tests.
+
+- Verification (Dec 21): 37 tests pass. With --simulate-drift only the 4 shifted features are
+  flagged (aqi 8.26 vs alarm level 7.32, pm2_5 6.05 vs 4.03, pm10 4.71 vs 2.56, humidity
+  4.71 vs 4.35); pressure (4.56 vs 7.44) and cloud (0.89 vs 4.50) are not flagged.
+  The detector is conservative: even the artificial AQI +60 shift cleared its alarm level
+  only narrowly, so smaller shifts are not flagged (the price of ~1% false alarms).
+- Source comparison (tools/compare_sources.py, 264 common hours Dec 9-19): training source
+  (Historical Forecast API) and live source (forecast API) are identical for all 8 variables
+  (mean difference 0.0, RMSE 0.0, correlation 1.0): no train/serve skew in the last 10 days.
+  The earlier pressure/cloud flags were autocorrelation false alarms, not a source difference.
+- A local run with a 77 h old file produced no alert and no report (all forecast hours were in
+  the past) and made 0 LLM calls: the future-hours logic works as designed.
+- GitHub runs: hourly (normal) ...; simulated drift: issue opened ... training run started ...;
+  daily-training ... (fill in)

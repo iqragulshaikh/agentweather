@@ -114,6 +114,24 @@ def test_model_drift_compares_recent_error_with_validation_error():
     assert bad["aqi"]["flagged"] and bad["temp_c"]["flagged"] and bad["aqi"]["score"] > 2.5
 
 
+def test_model_drift_alarm_level_follows_the_natural_variability_of_the_errors():
+    from src.agents.drift import ratio_threshold
+    rng = np.random.default_rng(2)
+    calm = long_features()
+    spiky = long_features()
+    n = len(spiky)
+    regime = np.repeat(rng.uniform(0.3, 3.0, n // 168 + 1), 168)[:n]      # error level changes week by week
+    spiky["aqi"] = 90 + rng.normal(0, 1, n) * regime * 10
+    assert ratio_threshold(calm, "aqi") == 1.5                              # stable: the floor applies
+    assert ratio_threshold(spiky, "aqi") > 1.8                              # unstable: a higher bar
+
+
+def test_model_drift_rows_carry_their_own_alarm_level():
+    ledger, feats = ledger_and_feats(noise_scale=1.0)
+    rows = model_drift(ledger, feats, {"aqi": 1.0}, feats["ts"].max())
+    assert all(r["threshold"] >= 1.5 for r in rows)
+
+
 def test_model_drift_needs_enough_matured_forecasts():
     ledger, feats = ledger_and_feats(noise_scale=1.0, n_hours=10)
     rows = model_drift(ledger, feats, {"aqi": 1.0}, feats["ts"].max())
@@ -216,19 +234,23 @@ def step_text(job, name_part):
     return json.dumps([s for s in job["steps"] if name_part in s.get("name", "")])
 
 
-def test_hourly_workflow_runs_ingestion_agents_and_the_freshness_guard_in_order():
+def test_hourly_workflow_isolates_ingestion_from_the_agents():
     wf = load("hourly-ingestion.yml")
     assert wf["on"]["schedule"][0]["cron"] == "7 * * * *"
     assert wf["on"]["workflow_dispatch"]["inputs"]["simulate_drift"]["type"] == "boolean"
     assert wf["concurrency"]["cancel-in-progress"] is False
     assert wf["permissions"]["issues"] == "write" and wf["permissions"]["actions"] == "write"
-    job = wf["jobs"]["pipeline"]
-    names = [s.get("name", "") for s in job["steps"] if "name" in s]
-    assert [n.split(" ")[0] for n in names] == ["Install", "Ingest", "Agents", "Freshness"]
-    assert "run_pipeline 14" in step_text(job, "Ingest")
-    assert "src.agents.run --mode hopsworks" in step_text(job, "Agents") and "cancelled" in step_text(job, "Agents")
-    assert "--max-age-hours 36" in step_text(job, "Freshness")
-    assert {"OPENWEATHER_API_KEY", "HOPSWORKS_API_KEY", "HOPSWORKS_PROJECT", "GROQ_API_KEY", "GITHUB_TOKEN"} <= set(job["env"])
+    ingest, agents = wf["jobs"]["ingest"], wf["jobs"]["agents"]
+    # ingestion: small proven requirements only, so nothing new can stop the data flowing
+    assert "requirements-ingest.txt" in step_text(ingest, "Install") and "requirements-agents" not in json.dumps(ingest)
+    assert "run_pipeline 14" in step_text(ingest, "Ingest")
+    assert {"OPENWEATHER_API_KEY", "HOPSWORKS_API_KEY", "HOPSWORKS_PROJECT"} <= set(ingest["env"])
+    # agents: need ingestion but run even when it failed
+    assert agents["needs"] == "ingest" and "cancelled" in agents["if"]
+    assert "requirements-agents.txt" in step_text(agents, "Install")
+    assert "src.agents.run --mode hopsworks" in step_text(agents, "Agents")
+    assert "--max-age-hours 36" in step_text(agents, "Freshness") and "cancelled" in step_text(agents, "Freshness")
+    assert {"HOPSWORKS_API_KEY", "HOPSWORKS_PROJECT", "GROQ_API_KEY", "GITHUB_TOKEN"} <= set(agents["env"])
 
 
 def test_daily_training_workflow_can_be_started_by_the_drift_agent():

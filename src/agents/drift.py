@@ -7,7 +7,10 @@ DATA drift  : the last 7 days of each feature vs the whole earlier history (the 
               PSI that ordinary 7-day windows of that history show against the rest (floor 0.25).
               "Drift" therefore means: unusual compared with every week seen in training.
 MODEL drift : recent forecast error (last 7 days, forecasts from the Forecast Ledger vs what was
-              observed) divided by the champion's validation error; >= 1.5 = drifted.
+              observed) divided by the champion's validation error. A fixed limit would fire on noise
+              (weekly error levels vary a lot), so the limit of each metric is calibrated on the history:
+              the 99th percentile of "7-day error / preceding 28-day error" of the persistence forecast
+              over all earlier weeks (never below 1.5).
 """
 import numpy as np
 import pandas as pd
@@ -15,7 +18,8 @@ import pandas as pd
 DRIFT_FEATURES = ["aqi", "pm2_5", "pm10", "temp_c", "humidity", "wind_speed_ms",
                   "pressure_hpa", "cloud_pct"]
 MODEL_METRICS = ["aqi", "temp_c", "humidity", "uv_index", "wind_speed_ms", "wind_dir_deg"]
-PSI_FLOOR, NULL_QUANTILE, NULL_STEP, RATIO_THRESHOLD = 0.25, 0.99, 48, 1.5
+PSI_FLOOR, NULL_QUANTILE, NULL_STEP = 0.25, 0.99, 48
+RATIO_FLOOR, RATIO_QUANTILE, RECENT_ROWS, REFERENCE_ROWS = 1.5, 0.99, 168, 672
 LIVE_DAYS, MIN_LIVE, MIN_HISTORY, MIN_MODEL_ROWS = 7, 72, 24 * 60, 48
 TRIGGER_DATA_FEATURES = 3          # this many drifted features, or any drifted model, starts training
 
@@ -68,6 +72,35 @@ def data_drift(feats, simulate=False):
     return rows, "earlier history (alarm level = 99th percentile of ordinary 7-day windows)"
 
 
+def _naive_errors(feats, m):
+    """Error of the persistence forecast (same hour 24 h earlier) at every hour of the history."""
+    f = feats.sort_values("ts")
+    if m == "wind_dir_deg":
+        a = np.degrees(np.arctan2(f["wind_sin"], f["wind_cos"])).to_numpy() % 360
+        return np.abs((a[24:] - a[:-24] + 180) % 360 - 180)
+    s = f[m].to_numpy(float)
+    e = s[24:] - s[:-24]
+    return np.where(s[24:] > 0, e, np.nan) if m == "uv_index" else e        # UV: daytime hours only
+
+
+def _rmse(x):
+    x = x[~np.isnan(x)]
+    return float(np.sqrt(np.mean(x ** 2))) if len(x) >= 10 else float("nan")
+
+
+def ratio_threshold(feats, m, step=24):
+    """Alarm level for the error ratio of metric m: 99th percentile of (7-day error / preceding
+    28-day error) over the history, never below RATIO_FLOOR."""
+    e = _naive_errors(feats, m)
+    ratios = []
+    for end in range(RECENT_ROWS + REFERENCE_ROWS, len(e) + 1, step):
+        recent = _rmse(e[end - RECENT_ROWS:end])
+        ref = _rmse(e[end - RECENT_ROWS - REFERENCE_ROWS:end - RECENT_ROWS])
+        if ref > 0 and not np.isnan(recent):
+            ratios.append(recent / ref)
+    return max(RATIO_FLOOR, float(np.quantile(ratios, RATIO_QUANTILE))) if len(ratios) >= 20 else RATIO_FLOOR
+
+
 def model_drift(ledger, feats, val_scores, now):
     """Recent error of the issued forecasts vs the champion's validation error."""
     feats = feats.sort_values("ts")
@@ -81,7 +114,8 @@ def model_drift(ledger, feats, val_scores, now):
         l = led[led["metric"] == m].drop_duplicates("ts").set_index("ts")["forecast"]
         idx = l.index.intersection(act.index)
         val = val_scores.get(m)
-        row = dict(metric=m, score=float("nan"), n=int(len(idx)), flagged=False, insufficient=True)
+        thr = ratio_threshold(feats, m)
+        row = dict(metric=m, score=float("nan"), threshold=thr, n=int(len(idx)), flagged=False, insufficient=True)
         if len(idx) >= MIN_MODEL_ROWS and val:
             f = l.loc[idx].to_numpy(float)
             if m == "wind_dir_deg":
@@ -93,6 +127,6 @@ def model_drift(ledger, feats, val_scores, now):
             if len(e) >= MIN_MODEL_ROWS // 2:
                 recent = float(np.sqrt(np.mean(e ** 2)))
                 row.update(score=recent / float(val), recent=recent, val=float(val), n=int(len(e)),
-                           flagged=bool(recent / float(val) >= RATIO_THRESHOLD), insufficient=False)
+                           flagged=bool(recent / float(val) >= thr), insufficient=False)
         rows.append(row)
     return rows
